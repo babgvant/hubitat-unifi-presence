@@ -60,9 +60,17 @@ def updated() {
 }
 
 def initialize() {
-    state.cookie = null
-    state.csrfToken = null
-    ensureDeviceChildren()
+    clearSession()
+    // Invalidate responses still in flight from before the settings update.
+    state.pollCycle = (state.pollCycle ?: 0L) + 1L
+    state.pollInFlight = false
+    state.pollDeadline = now() + 62000L
+    runEvery1Minute("pollWatchdog")
+    try {
+        ensureDeviceChildren()
+    } catch (Exception e) {
+        logWarn("Child device initialization failed (${e.class.simpleName}); check the child driver and device configuration")
+    }
     runIn(2, "poll")
 }
 
@@ -96,18 +104,66 @@ private String childDni(Map d) {
 /* ---------------- Poll cycle ---------------- */
 
 def poll() {
+    if (state.pollInFlight) return
+    state.pollCycle = (state.pollCycle ?: 0L) + 1L
+    state.pollInFlight = true
+    // A complete login/fetch/re-login/fetch cycle normally takes at most 40s.
+    state.pollDeadline = now() + 60000L
+    Map data = [cycle: state.pollCycle]
+    try {
+        startPoll(data)
+    } catch (Exception e) {
+        recoverPoll("Poll request", e)
+    }
+}
+
+private void startPoll(Map data) {
     long sessionRefreshBufferMs = 60000
     boolean sessionFresh = state.cookie &&
         (!state.sessionExpiresAt || now() < (state.sessionExpiresAt as Long) - sessionRefreshBufferMs)
     if (sessionFresh) {
-        fetchClients()
+        fetchClients(data)
     } else {
-        login()
+        login(data)
     }
 }
 
 private void schedulePollNext() {
-    runIn(safeInt(settings.pollSeconds, 30), "poll")
+    int interval = Math.max(1, safeInt(settings.pollSeconds, 30))
+    state.pollInFlight = false
+    state.pollDeadline = now() + interval * 1000L + 60000L
+    runIn(interval, "poll")
+}
+
+// Independent recurring schedule: survives a missing callback or broken poll job.
+def pollWatchdog() {
+    try {
+        if (state.pollDeadline && now() < (state.pollDeadline as Long)) return
+        logWarn("Polling stalled; watchdog restarting with a fresh session")
+        clearSession()
+        state.pollInFlight = false
+        unschedule("poll")
+        poll()
+    } catch (Exception e) {
+        recoverPoll("Polling watchdog", e)
+    }
+}
+
+private boolean isCurrentPoll(Map data) {
+    return state.pollInFlight && data?.cycle != null && data.cycle == state.pollCycle
+}
+
+private void clearSession() {
+    state.cookie = null
+    state.csrfToken = null
+    state.sessionExpiresAt = null
+}
+
+private void recoverPoll(String stage, Exception e) {
+    // Exception messages may contain HTTP parameters (including credentials).
+    logWarn("${stage} failed (${e.class.simpleName}); retrying next cycle")
+    clearSession()
+    schedulePollNext()
 }
 
 private Map httpBaseParams() {
@@ -130,11 +186,18 @@ def login(Map data = [:]) {
 }
 
 def loginResponseHandler(resp, data) {
+    if (!isCurrentPoll(data)) return
+    try {
+        handleLoginResponse(resp, data)
+    } catch (Exception e) {
+        recoverPoll("Login response", e)
+    }
+}
+
+private void handleLoginResponse(resp, Map data) {
     if (resp.hasError()) {
         logWarn("Login failed: ${resp.getErrorMessage()}")
-        state.cookie = null
-        state.csrfToken = null
-        state.sessionExpiresAt = null
+        clearSession()
         schedulePollNext()
         return
     }
@@ -172,17 +235,24 @@ def fetchClients(Map data = [:]) {
 }
 
 def clientsResponseHandler(resp, data) {
+    if (!isCurrentPoll(data)) return
+    try {
+        handleClientsResponse(resp, data)
+    } catch (Exception e) {
+        recoverPoll("Client response", e)
+    }
+}
+
+private void handleClientsResponse(resp, Map data) {
     if (resp.hasError() || resp.status == 401) {
-        state.cookie = null
-        state.csrfToken = null
-        state.sessionExpiresAt = null
+        clearSession()
         if (settings.traceLogging) {
             log.debug "UniFi Presence: failed response headers: ${resp.headers}, body: ${resp.getErrorMessage() ?: resp.getData()}"
         }
 
         if (resp.status == 401 && !(data?.retried)) {
             logWarn("Client fetch failed (status 401); retrying with a fresh login")
-            login([retried: true])
+            login(data + [retried: true])
         } else {
             logWarn("Client fetch failed (status ${resp.status}); will re-login next cycle")
             schedulePollNext()
@@ -190,24 +260,24 @@ def clientsResponseHandler(resp, data) {
         return
     }
 
-    List clients = []
-    try {
-        def json = resp.getJson()
-        clients = (json?.data instanceof List) ? json.data : []
-    } catch (e) {
-        logWarn("Could not parse client list response: ${e}")
+    def json = resp.getJson()
+    if (!(json?.data instanceof List)) {
+        throw new IllegalArgumentException("Client response has no data list")
     }
-
-    updatePresence(clients)
+    updatePresence(json.data)
     schedulePollNext()
 }
 
 private void updatePresence(List clients) {
     parseDevices(settings.devices).each { Map d ->
-        boolean present = matchClient(d, clients)
-        String dni = childDni(d)
-        getChildDevice(dni)?.setPresence(present)
-        logDebug("${d.label}: ${present ? 'present' : 'not present'}")
+        try {
+            boolean present = matchClient(d, clients)
+            String dni = childDni(d)
+            getChildDevice(dni)?.setPresence(present)
+            logDebug("${d.label}: ${present ? 'present' : 'not present'}")
+        } catch (Exception e) {
+            logWarn("Presence update failed for ${d.label} (${e.class.simpleName}); continuing with other devices")
+        }
     }
 }
 
