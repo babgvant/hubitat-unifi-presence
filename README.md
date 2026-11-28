@@ -40,3 +40,21 @@ as intended.
   instead, this integration needs that path changed.
 - The session is kept across polls and only re-authenticated when a request comes
   back unauthorized, rather than re-logging in on every poll cycle.
+
+## Polling recovery
+
+An independent watchdog checks polling every minute. If an HTTP cycle has not
+completed within 60 seconds, or the next scheduled poll is more than 60 seconds
+overdue, it restarts polling with a fresh login. Late responses from abandoned
+cycles are ignored. Request and response-handler exceptions log warnings and
+schedule a retry; a failing child device does not block the others. Invalid client
+responses preserve the existing presence values until a valid response arrives.
+
+After updating the app code in Hubitat, open the installed app and select **Done**
+once to initialize the watchdog. No setting change is needed.
+
+Local recovery tests (requires Java and a Groovy 3+ jar):
+
+```text
+java -cp <path-to-groovy.jar> groovy.ui.GroovyMain tests/PollingRecoveryTest.groovy
+```
