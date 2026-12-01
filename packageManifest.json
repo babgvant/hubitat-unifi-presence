@@ -1,10 +1,10 @@
 {
     "packageName": "UniFi Presence Integration",
     "author": "babgvant",
-    "version": "1.0.3",
+    "version": "1.0.4",
     "minimumHEVersion": "2.3.4",
-    "dateReleased": "2026-08-12",
-    "releaseNotes": "Fix duplicate presence sensors being created when a device's identifier changes; child devices are now keyed by label and orphaned children are cleaned up automatically.",
+    "dateReleased": "2026-11-30",
+    "releaseNotes": "Add polling recovery: a watchdog restarts stalled polling, request and response errors are retried, and invalid responses no longer change presence. After updating, open the app and select Done once to start the watchdog.",
     "gitHubUrl": "https://github.com/babgvant/hubitat-unifi-presence",
     "documentationLink": "https://github.com/babgvant/hubitat-unifi-presence/blob/master/README.md",
     "communityLink": "",
@@ -17,7 +17,7 @@
             "required": true,
             "oauth": false,
             "primary": true,
-            "version": "1.0.3"
+            "version": "1.0.4"
         }
     ],
     "drivers": [
