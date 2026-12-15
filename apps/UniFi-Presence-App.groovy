@@ -60,18 +60,25 @@ def updated() {
 }
 
 def initialize() {
+    state.lastInitializedAt = now()
+    logInfo("Initializing polling (explicit cron watchdog)")
     clearSession()
     // Invalidate responses still in flight from before the settings update.
     state.pollCycle = (state.pollCycle ?: 0L) + 1L
     state.pollInFlight = false
     state.pollDeadline = now() + 62000L
-    runEvery1Minute("pollWatchdog")
+    // Use an explicit recurring schedule so registration can be diagnosed
+    // separately from the one-shot polling chain.
+    logDebug("Registering pollWatchdog with cron 0 * * * * ?")
+    schedule("0 * * * * ?", "pollWatchdog")
+    logDebug("Watchdog schedule call completed")
     try {
         ensureDeviceChildren()
     } catch (Exception e) {
         logWarn("Child device initialization failed (${e.class.simpleName}); check the child driver and device configuration")
     }
     runIn(2, "poll")
+    logDebug("Initial poll schedule call completed; cycle ${state.pollCycle}")
 }
 
 /* ---------------- Child device management ---------------- */
@@ -137,6 +144,8 @@ private void schedulePollNext() {
 
 // Independent recurring schedule: survives a missing callback or broken poll job.
 def pollWatchdog() {
+    state.lastWatchdogAt = now()
+    logDebug("Watchdog running; inFlight=${state.pollInFlight}, deadline=${state.pollDeadline}")
     try {
         if (state.pollDeadline && now() < (state.pollDeadline as Long)) return
         logWarn("Polling stalled; watchdog restarting with a fresh session")

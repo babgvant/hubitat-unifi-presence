@@ -53,6 +53,15 @@ responses preserve the existing presence values until a valid response arrives.
 After updating the app code in Hubitat, open the installed app and select **Done**
 once to initialize the watchdog. No setting change is needed.
 
+For scheduling diagnostics, initialization logs an info message and registers the
+watchdog using the explicit cron expression `0 * * * * ?`. With debug logging
+enabled, the app logs each scheduling call completing and each watchdog execution.
+A completed scheduling call alone does not confirm that Hubitat retained the job;
+check App Status for a recurring `pollWatchdog` job alongside the one-shot `poll`.
+The `lastInitializedAt` and `lastWatchdogAt` state values record initialization and
+the most recent watchdog execution (Unix milliseconds). Keep HTTP trace logging
+off when sharing diagnostics, since it includes session credentials.
+
 Local recovery tests (requires Java and a Groovy 3+ jar):
 
 ```text

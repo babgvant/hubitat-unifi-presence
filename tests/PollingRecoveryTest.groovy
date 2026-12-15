@@ -9,7 +9,7 @@ def fixture = {
     Map vars = [state: f.state, settings: settings,
         definition: { Map ignored -> }, preferences: { Closure ignored -> },
         now: { -> f.clock },
-        runEvery1Minute: { String handler -> f.jobs[handler] = [recurring: true] },
+        schedule: { String cron, String handler -> f.jobs[handler] = [recurring: true, cron: cron] },
         runIn: { delay, String handler ->
             if (f.failSchedule) throw new IllegalStateException('schedule failed')
             f.jobs[handler] = [delay: delay]
